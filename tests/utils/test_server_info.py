@@ -9,10 +9,12 @@ import pytest
 from mlflow.utils import server_info
 from mlflow.utils.rest_utils import MlflowHostCreds
 from mlflow.utils.server_info import (
+    SERVER_FEATURES_ENDPOINT,
     SERVER_INFO_ENDPOINT,
     ServerInfoRequestError,
     ServerInfoResponse,
     _clear_server_info_cache,
+    _fetch_server_features,
     fetch_server_info,
 )
 
@@ -49,6 +51,37 @@ def test_fetch_server_info_uses_expected_request_arguments():
     assert kwargs["timeout"] == 3
     assert kwargs["max_retries"] == 0
     assert kwargs["raise_on_status"] is False
+
+
+@pytest.mark.parametrize(
+    ("fetch_fn", "expected_endpoint"),
+    [
+        (fetch_server_info, SERVER_INFO_ENDPOINT),
+        (_fetch_server_features, SERVER_FEATURES_ENDPOINT),
+    ],
+)
+def test_fetch_server_uses_configured_probe_timeout_and_retries(
+    monkeypatch, fetch_fn, expected_endpoint
+):
+    monkeypatch.setenv("MLFLOW_SERVER_PROBE_TIMEOUT", "7.5")
+    monkeypatch.setenv("MLFLOW_SERVER_PROBE_MAX_RETRIES", "2")
+    creds = MlflowHostCreds("https://example.com")
+
+    with mock.patch(
+        "mlflow.utils.server_info.http_request",
+        return_value=_mock_response(status_code=200, json_body={"store_type": "SqlStore"}),
+    ) as mock_http:
+        response = fetch_fn(creds)
+
+    assert response.status_code == 200
+    mock_http.assert_called_once_with(
+        host_creds=creds,
+        endpoint=expected_endpoint,
+        method="GET",
+        timeout=7.5,
+        max_retries=2,
+        raise_on_status=False,
+    )
 
 
 def test_fetch_server_info_caches_successful_response():

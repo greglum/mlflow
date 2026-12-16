@@ -278,6 +278,14 @@ MLFLOW_HTTP_REQUEST_BACKOFF_JITTER = _EnvironmentVariable(
 #: (default: ``120``)
 MLFLOW_HTTP_REQUEST_TIMEOUT = _EnvironmentVariable("MLFLOW_HTTP_REQUEST_TIMEOUT", int, 120)
 
+#: Timeout in seconds for MLflow client HTTP server capability probes.
+#: (default: ``3``)
+MLFLOW_SERVER_PROBE_TIMEOUT = _EnvironmentVariable("MLFLOW_SERVER_PROBE_TIMEOUT", float, 3)
+
+#: Maximum retries for MLflow client HTTP server capability probes.
+#: (default: ``0``)
+MLFLOW_SERVER_PROBE_MAX_RETRIES = _EnvironmentVariable("MLFLOW_SERVER_PROBE_MAX_RETRIES", int, 0)
+
 #: Specifies the timeout in seconds for MLflow deployment client HTTP requests
 #: (non-predict operations). This is separate from MLFLOW_HTTP_REQUEST_TIMEOUT to allow
 #: longer timeouts for LLM calls (default: ``300``)

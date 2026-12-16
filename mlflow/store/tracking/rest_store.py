@@ -49,6 +49,8 @@ from mlflow.environment_variables import (
     _MLFLOW_DELETE_TRACES_MAX_BATCH_SIZE,
     _MLFLOW_LOG_LOGGED_MODEL_PARAMS_BATCH_SIZE,
     MLFLOW_ASYNC_TRACE_LOGGING_RETRY_TIMEOUT,
+    MLFLOW_SERVER_PROBE_MAX_RETRIES,
+    MLFLOW_SERVER_PROBE_TIMEOUT,
 )
 from mlflow.exceptions import MlflowException
 from mlflow.protos import databricks_pb2
@@ -253,9 +255,10 @@ class RestStore(
                 host_creds=host_creds,
                 endpoint="/version",
                 method="GET",
-                timeout=3,  # Short timeout to fail fast if server version API isn't available
-                # Disable non-DB SDK retries; default retry policy takes minutes, which is too long
-                max_retries=0,
+                # Short timeout by default to fail fast if server version API isn't available
+                timeout=MLFLOW_SERVER_PROBE_TIMEOUT.get(),
+                # Disable non-DB SDK retries by default; default retry policy takes minutes
+                max_retries=MLFLOW_SERVER_PROBE_MAX_RETRIES.get(),
                 # Approximately disable DB SDK retries (0 is interpreted as 'unspecified', so use 1)
                 retry_timeout_seconds=1,
                 raise_on_status=True,
