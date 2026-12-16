@@ -157,6 +157,42 @@ def test_list_artifacts_with_run_id(run_with_artifact, extra_args, expected):
     assert _run_list_artifacts_command(["--run-id", run.info.run_id, *extra_args]) == expected
 
 
+@pytest.mark.parametrize("option", ["--artifact-uri", "-u"])
+def test_list_artifacts_with_artifact_uri(run_with_artifact, option):
+    run, artifact_path, _ = run_with_artifact
+    run_uri = f"runs:/{run.info.run_id}/{artifact_path}"
+    actual_uri = str(pathlib.PurePosixPath(run.info.artifact_uri) / artifact_path)
+    for uri in (run_uri, actual_uri):
+        assert _run_list_artifacts_command([option, uri]) == ["test/file.txt"]
+    assert _run_list_artifacts_command([option, f"runs:/{run.info.run_id}/"]) == ["test"]
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        ([], "Exactly one of --run-id or --artifact-uri must be specified."),
+        (
+            ["--run-id", "run-id", "--artifact-uri", "runs:/run-id/test"],
+            "Exactly one of --run-id or --artifact-uri must be specified.",
+        ),
+        (["--run-id", ""], "--run-id cannot be empty."),
+        (["--artifact-uri", ""], "--artifact-uri cannot be empty."),
+        (
+            ["--artifact-uri", "runs:/run-id/test", "--artifact-path", "test"],
+            "--artifact-path cannot be specified when --artifact-uri is specified.",
+        ),
+        (
+            ["--artifact-uri", "runs:/run-id/test", "--artifact-path", ""],
+            "--artifact-path cannot be specified when --artifact-uri is specified.",
+        ),
+    ],
+)
+def test_list_artifacts_invalid_options(args, message):
+    resp = CliRunner().invoke(list_artifacts, args=args)
+    assert resp.exit_code != 0
+    assert f"Error: {message}" in resp.output
+
+
 def test_list_artifacts_includes_logged_model_artifacts():
     class Echo(mlflow.pyfunc.PythonModel):
         def predict(self, context, model_input):

@@ -68,18 +68,42 @@ def log_artifacts(local_dir, run_id, artifact_path):
 
 
 @commands.command("list")
-@click.option("--run-id", "-r", required=True, help="Run ID to be listed")
+@click.option(
+    "--run-id",
+    "-r",
+    help="Run ID to be listed. Exactly one of --run-id or --artifact-uri must be specified.",
+)
 @click.option(
     "--artifact-path",
     "-a",
-    help="If specified, a path relative to the run's root directory to list.",
+    help="For use with --run-id: if specified, a path relative to the run's root directory "
+    "to list.",
 )
-def list_artifacts(run_id, artifact_path):
+@click.option(
+    "--artifact-uri",
+    "-u",
+    help="URI pointing to the artifacts directory; use as an alternative to specifying "
+    "--run-id and --artifact-path.",
+)
+def list_artifacts(run_id, artifact_path, artifact_uri):
     """
-    Return all the artifacts directly under run's root artifact directory,
-    or a sub-directory. The output is a JSON-formatted list.
+    List artifacts directly under the specified artifact directory.
+    The output is a JSON-formatted list.
     """
-    file_infos = _list_artifacts(run_id=run_id, artifact_path=artifact_path)
+    if (run_id is None) == (artifact_uri is None):
+        raise click.UsageError("Exactly one of --run-id or --artifact-uri must be specified.")
+    if run_id == "":
+        raise click.UsageError("--run-id cannot be empty.")
+    if artifact_uri == "":
+        raise click.UsageError("--artifact-uri cannot be empty.")
+    if artifact_uri is not None and artifact_path is not None:
+        raise click.UsageError(
+            "--artifact-path cannot be specified when --artifact-uri is specified."
+        )
+
+    file_infos = _list_artifacts(
+        artifact_uri=artifact_uri, run_id=run_id, artifact_path=artifact_path
+    )
     click.echo(_file_infos_to_json(file_infos))
 
 
