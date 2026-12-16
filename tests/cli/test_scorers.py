@@ -8,7 +8,7 @@ from click.testing import CliRunner
 import mlflow
 from mlflow.cli.scorers import commands
 from mlflow.exceptions import MlflowException
-from mlflow.genai.scorers import get_all_scorers, list_scorers, scorer
+from mlflow.genai.scorers import get_all_scorers, get_scorer, list_scorers, scorer
 from mlflow.utils.string_utils import _create_table
 
 
@@ -330,8 +330,9 @@ def test_create_judge_basic(runner: CliRunner, experiment: str):
 
     # Verify judge was registered
     scorers = list_scorers(experiment_id=experiment)
-    scorer_names = [s.name for s in scorers]
-    assert "test_judge" in scorer_names
+    judge = next((s for s in scorers if s.name == "test_judge"), None)
+    assert judge is not None
+    assert judge.inference_params is None
 
 
 def test_create_judge_with_model(runner: CliRunner, experiment: str):
@@ -803,3 +804,61 @@ def test_create_judge_extra_headers_non_string_values(runner: CliRunner, experim
 
     assert result.exit_code != 0
     assert "must all be strings" in result.output
+
+
+def test_create_judge_with_inference_params(runner: CliRunner, experiment: str):
+    result = runner.invoke(
+        commands,
+        [
+            "register-llm-judge",
+            "--name",
+            "inference_params_judge",
+            "--instructions",
+            "Evaluate {{ outputs }}",
+            "--model",
+            "openai:/gpt-4",
+            "--inference-params",
+            '{"temperature": 0.5, "max_tokens": 256, "store": false}',
+            "--experiment-id",
+            experiment,
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert "Successfully created and registered" in result.output
+
+    judge = get_scorer(name="inference_params_judge", experiment_id=experiment)
+    assert judge.inference_params == {"temperature": 0.5, "max_tokens": 256, "store": False}
+    assert type(judge.inference_params["temperature"]) is float
+    assert type(judge.inference_params["max_tokens"]) is int
+    assert type(judge.inference_params["store"]) is bool
+
+
+@pytest.mark.parametrize(
+    ("raw_value", "expected_error"),
+    [
+        ("not valid json", "Invalid JSON"),
+        ("[1, 2]", "Expected a JSON object"),
+        ("42", "Expected a JSON object"),
+    ],
+)
+def test_create_judge_invalid_inference_params(
+    runner: CliRunner, experiment: str, raw_value: str, expected_error: str
+):
+    result = runner.invoke(
+        commands,
+        [
+            "register-llm-judge",
+            "--name",
+            "invalid_inference_params_judge",
+            "--instructions",
+            "Evaluate {{ outputs }}",
+            "--inference-params",
+            raw_value,
+            "--experiment-id",
+            experiment,
+        ],
+    )
+
+    assert result.exit_code != 0
+    assert expected_error in result.output
