@@ -5126,19 +5126,22 @@ class SqlAlchemyStore(
             current_time = get_current_time_millis()
             updated_by = None  # Track who last updated the dataset
 
-            for record_dict in records:
-                inputs_json = json.dumps(record_dict.get("inputs", {}), sort_keys=True)
-                input_hash = hashlib.sha256(inputs_json.encode()).hexdigest()
-
-                existing_record = (
-                    session
-                    .query(SqlEvaluationDatasetRecord)
-                    .filter(
-                        SqlEvaluationDatasetRecord.dataset_id == dataset_id,
-                        SqlEvaluationDatasetRecord.input_hash == input_hash,
-                    )
-                    .one_or_none()
+            input_hashes = [
+                hashlib.sha256(
+                    json.dumps(record_dict.get("inputs", {}), sort_keys=True).encode()
+                ).hexdigest()
+                for record_dict in records
+            ]
+            records_by_hash = {}
+            for hashes in chunk_list(list(dict.fromkeys(input_hashes)), self._ID_CHUNK_SIZE):
+                existing_records = session.query(SqlEvaluationDatasetRecord).filter(
+                    SqlEvaluationDatasetRecord.dataset_id == dataset_id,
+                    SqlEvaluationDatasetRecord.input_hash.in_(hashes),
                 )
+                records_by_hash.update({record.input_hash: record for record in existing_records})
+
+            for record_dict, input_hash in zip(records, input_hashes):
+                existing_record = records_by_hash.get(input_hash)
 
                 tags = record_dict.get("tags")
                 if tags and MLFLOW_USER in tags:
@@ -5175,6 +5178,8 @@ class SqlAlchemyStore(
 
                     sql_record = SqlEvaluationDatasetRecord.from_mlflow_entity(record, input_hash)
                     session.add(sql_record)
+                    # Repeated inputs later in this call merge into the record added here.
+                    records_by_hash[input_hash] = sql_record
                     inserted_count += 1
 
             dataset_info = (

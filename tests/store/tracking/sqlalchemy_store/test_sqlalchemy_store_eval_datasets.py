@@ -1007,6 +1007,71 @@ def test_dataset_upsert_comprehensive(store):
     assert empty_result["updated"] == 0
 
 
+@pytest.mark.parametrize("operation", ["insert", "update"])
+def test_dataset_upsert_looks_up_existing_records_in_batches(store, operation):
+    dataset = store.create_dataset(name="batched_lookup")
+    records = [{"inputs": {"id": i}, "outputs": i} for i in range(20)]
+    if operation == "update":
+        store.upsert_dataset_records(dataset.dataset_id, records)
+
+    lookups = []
+
+    def record_lookup(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith("SELECT") and "input_hash" in statement.partition("WHERE")[2]:
+            lookups.append(statement)
+
+    sqlalchemy.event.listen(store.engine, "before_cursor_execute", record_lookup)
+    try:
+        with mock.patch.object(store, "_ID_CHUNK_SIZE", 10):
+            result = store.upsert_dataset_records(dataset.dataset_id, records)
+    finally:
+        sqlalchemy.event.remove(store.engine, "before_cursor_execute", record_lookup)
+
+    assert sum(result.values()) == 20
+    assert len(lookups) == 2
+
+
+def test_dataset_upsert_merges_repeated_inputs_across_lookup_batches(store):
+    dataset = store.create_dataset(name="repeated_inputs")
+    store.upsert_dataset_records(
+        dataset.dataset_id, [{"inputs": {"id": "old"}, "expectations": {"stored": True}}]
+    )
+    new_record = {
+        "inputs": {"id": "new"},
+        "outputs": "first",
+        "expectations": {"kept": 1, "changed": 1},
+        "tags": {mlflow_tags.MLFLOW_USER: "creator"},
+    }
+    records = [
+        new_record,
+        {"inputs": {"id": "old"}, "expectations": {"first": True}},
+        {"inputs": {"id": "other"}},
+        {
+            "inputs": {"id": "new"},
+            "outputs": None,
+            "expectations": {"changed": 2},
+            "tags": {mlflow_tags.MLFLOW_USER: "updater"},
+        },
+        {"inputs": {"id": "old"}, "expectations": {"second": True}},
+    ]
+
+    with mock.patch.object(store, "_ID_CHUNK_SIZE", 2):
+        result = store.upsert_dataset_records(dataset.dataset_id, records)
+
+    assert result == {"inserted": 2, "updated": 3}
+    loaded_records, _ = store._load_dataset_records(dataset.dataset_id)
+    assert len(loaded_records) == 3
+    by_id = {record.inputs["id"]: record for record in loaded_records}
+    assert by_id["old"].expectations == {"stored": True, "first": True, "second": True}
+    assert by_id["new"].outputs is None
+    assert by_id["new"].expectations == {"kept": 1, "changed": 2}
+    assert by_id["new"].created_by == "creator"
+    assert by_id["new"].last_updated_by == "updater"
+    # Merging into a record added in the same call must not change the caller's dictionaries.
+    assert new_record["expectations"] == {"kept": 1, "changed": 1}
+    assert new_record["tags"] == {mlflow_tags.MLFLOW_USER: "creator"}
+
+
 def test_dataset_delete_records(store):
     test_prefix = "test_delete_records_"
     exp_ids = _create_experiments(store, [f"{test_prefix}exp"])
