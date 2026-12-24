@@ -10,6 +10,7 @@ import threading
 import time
 import uuid
 from collections import defaultdict
+from collections.abc import Iterator
 from contextlib import nullcontext
 from functools import reduce
 from pathlib import PurePath
@@ -5104,6 +5105,21 @@ class SqlAlchemyStore(
                     "It may have already been deleted or never existed."
                 )
 
+    def _iter_unique_input_batches(
+        self, records: list[dict[str, Any]]
+    ) -> Iterator[dict[str, dict[str, Any]]]:
+        """Yield records in order, keyed by input hash. A repeated input starts a new batch."""
+        batch = {}
+        for record_dict in records:
+            inputs_json = json.dumps(record_dict.get("inputs", {}), sort_keys=True)
+            input_hash = hashlib.sha256(inputs_json.encode()).hexdigest()
+            if input_hash in batch or len(batch) == self._ID_CHUNK_SIZE:
+                yield batch
+                batch = {}
+            batch[input_hash] = record_dict
+        if batch:
+            yield batch
+
     def upsert_dataset_records(
         self, dataset_id: str, records: list[dict[str, Any]]
     ) -> dict[str, int]:
@@ -5126,61 +5142,66 @@ class SqlAlchemyStore(
             current_time = get_current_time_millis()
             updated_by = None  # Track who last updated the dataset
 
-            input_hashes = [
-                hashlib.sha256(
-                    json.dumps(record_dict.get("inputs", {}), sort_keys=True).encode()
-                ).hexdigest()
-                for record_dict in records
-            ]
-            records_by_hash = {}
-            for hashes in chunk_list(list(dict.fromkeys(input_hashes)), self._ID_CHUNK_SIZE):
-                existing_records = session.query(SqlEvaluationDatasetRecord).filter(
-                    SqlEvaluationDatasetRecord.dataset_id == dataset_id,
-                    SqlEvaluationDatasetRecord.input_hash.in_(hashes),
-                )
-                records_by_hash.update({record.input_hash: record for record in existing_records})
-
-            for record_dict, input_hash in zip(records, input_hashes):
-                existing_record = records_by_hash.get(input_hash)
-
-                tags = record_dict.get("tags")
-                if tags and MLFLOW_USER in tags:
-                    updated_by = tags[MLFLOW_USER]
-
-                if existing_record:
-                    existing_record.merge(record_dict)
-                    updated_count += 1
-                else:
-                    created_by = None
-                    if tags and MLFLOW_USER in tags:
-                        created_by = tags[MLFLOW_USER]
-
-                    source = None
-                    if source_data := record_dict.get("source"):
-                        if isinstance(source_data, dict):
-                            source = DatasetRecordSource.from_dict(source_data)
-                        else:
-                            source = source_data
-
-                    record = DatasetRecord(
-                        dataset_record_id=None,
-                        dataset_id=dataset_id,
-                        inputs=record_dict.get("inputs", {}),
-                        outputs=record_dict.get("outputs", {}),
-                        created_time=current_time,
-                        last_update_time=current_time,
-                        expectations=record_dict.get("expectations"),
-                        tags=tags,
-                        source=source,
-                        created_by=created_by,
-                        last_updated_by=created_by,
+            for batch in self._iter_unique_input_batches(records):
+                batch_records = (
+                    session
+                    .query(SqlEvaluationDatasetRecord)
+                    .filter(
+                        SqlEvaluationDatasetRecord.dataset_id == dataset_id,
+                        SqlEvaluationDatasetRecord.input_hash.in_(list(batch)),
                     )
+                    .all()
+                )
+                existing_records = {record.input_hash: record for record in batch_records}
 
-                    sql_record = SqlEvaluationDatasetRecord.from_mlflow_entity(record, input_hash)
-                    session.add(sql_record)
-                    # Repeated inputs later in this call merge into the record added here.
-                    records_by_hash[input_hash] = sql_record
-                    inserted_count += 1
+                for input_hash, record_dict in batch.items():
+                    existing_record = existing_records.get(input_hash)
+
+                    tags = record_dict.get("tags")
+                    if tags and MLFLOW_USER in tags:
+                        updated_by = tags[MLFLOW_USER]
+
+                    if existing_record:
+                        existing_record.merge(record_dict)
+                        updated_count += 1
+                    else:
+                        created_by = None
+                        if tags and MLFLOW_USER in tags:
+                            created_by = tags[MLFLOW_USER]
+
+                        source = None
+                        if source_data := record_dict.get("source"):
+                            if isinstance(source_data, dict):
+                                source = DatasetRecordSource.from_dict(source_data)
+                            else:
+                                source = source_data
+
+                        record = DatasetRecord(
+                            dataset_record_id=None,
+                            dataset_id=dataset_id,
+                            inputs=record_dict.get("inputs", {}),
+                            outputs=record_dict.get("outputs", {}),
+                            created_time=current_time,
+                            last_update_time=current_time,
+                            expectations=record_dict.get("expectations"),
+                            tags=tags,
+                            source=source,
+                            created_by=created_by,
+                            last_updated_by=created_by,
+                        )
+
+                        sql_record = SqlEvaluationDatasetRecord.from_mlflow_entity(
+                            record, input_hash
+                        )
+                        session.add(sql_record)
+                        batch_records.append(sql_record)
+                        inserted_count += 1
+
+                # Write the batch and drop its objects, so that a repeated input in a later batch
+                # is merged into what the database stored.
+                session.flush()
+                for sql_record in batch_records:
+                    session.expunge(sql_record)
 
             dataset_info = (
                 self

@@ -1072,6 +1072,58 @@ def test_dataset_upsert_merges_repeated_inputs_across_lookup_batches(store):
     assert new_record["tags"] == {mlflow_tags.MLFLOW_USER: "creator"}
 
 
+def test_dataset_upsert_does_not_share_expectations_between_records(store):
+    dataset = store.create_dataset(name="shared_expectations")
+    store.upsert_dataset_records(
+        dataset.dataset_id, [{"inputs": {"id": "seed"}, "expectations": {"a": 1}}]
+    )
+    with store.ManagedSessionMaker() as session:
+        # A value read back from the store tracks changes, unlike a plain dictionary.
+        shared = session.query(SqlEvaluationDatasetRecord).one().expectations
+
+    store.upsert_dataset_records(
+        dataset.dataset_id,
+        [
+            {"inputs": {"id": 1}, "expectations": shared},
+            {"inputs": {"id": 2}, "expectations": shared},
+            {"inputs": {"id": 1}, "expectations": {"b": 2}},
+        ],
+    )
+
+    loaded_records, _ = store._load_dataset_records(dataset.dataset_id)
+    by_id = {record.inputs["id"]: record.expectations for record in loaded_records}
+    assert by_id == {"seed": {"a": 1}, 1: {"a": 1, "b": 2}, 2: {"a": 1}}
+
+
+def test_dataset_upsert_stores_last_output_type_for_repeated_inputs(store):
+    dataset = store.create_dataset(name="repeated_output_types")
+    inputs = {"id": 1}
+    store.upsert_dataset_records(dataset.dataset_id, [{"inputs": inputs, "outputs": {"ok": 1}}])
+
+    store.upsert_dataset_records(
+        dataset.dataset_id,
+        [{"inputs": inputs, "outputs": {"ok": 2}}, {"inputs": inputs, "outputs": {"ok": True}}],
+    )
+
+    loaded_records, _ = store._load_dataset_records(dataset.dataset_id)
+    assert loaded_records[0].outputs["ok"] is True
+
+
+def test_dataset_upsert_rejects_invalid_output_before_repeated_input(store):
+    dataset = store.create_dataset(name="invalid_repeated_output")
+    records = [
+        {"inputs": {"id": 1}, "outputs": "valid"},
+        {"inputs": {"id": 2}, "outputs": {"invalid": {1, 2}}},
+        {"inputs": {"id": 2}, "outputs": "valid"},
+    ]
+
+    with pytest.raises(MlflowException, match="not JSON serializable"):
+        store.upsert_dataset_records(dataset.dataset_id, records)
+
+    loaded_records, _ = store._load_dataset_records(dataset.dataset_id)
+    assert loaded_records == []
+
+
 def test_dataset_delete_records(store):
     test_prefix = "test_delete_records_"
     exp_ids = _create_experiments(store, [f"{test_prefix}exp"])
