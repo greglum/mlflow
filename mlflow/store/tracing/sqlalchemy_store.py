@@ -4697,6 +4697,20 @@ def _get_session_scoped_trace_ids(scoped_trace_query: Query, assessment_filters)
     )
 
 
+def _get_assessment_match_subquery(session, scoped_trace_query: Query, assessment_filters):
+    """Select traces with an assessment that satisfies all of `assessment_filters`, logged on the
+    trace itself or on its session.
+    """
+    direct_matches = (
+        session
+        .query(SqlAssessments.trace_id.label("request_id"))
+        .filter(*assessment_filters)
+        .distinct()
+    )
+    session_siblings = _get_session_scoped_trace_ids(scoped_trace_query, assessment_filters)
+    return direct_matches.union(session_siblings).subquery()
+
+
 def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scoped_trace_query):
     """
     Creates trace attribute filters and subqueries that will be inner-joined
@@ -4716,6 +4730,9 @@ def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scope
     span_filters = []
     run_id_filter = None
     span_start_time_lower_bound_ms = None
+    # Range bounds by assessment type and name. They are combined after the loop so that one
+    # assessment has to satisfy all of them.
+    assessment_range_filters = defaultdict(list)
 
     for clause in _parse_trace_filter(filter_string):
         key_type = clause.key_type
@@ -4959,12 +4976,12 @@ def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scope
 
                 # Other comparators: filter by value
                 if comparator in ("<", "<=", ">", ">="):
-                    value_filter = sqlalchemy.and_(
-                        SqlAssessments.is_numeric_value == sqlalchemy.true(),
+                    assessment_range_filters[key_type, key_name].append(
                         SearchTraceUtils.get_sql_comparison_func(comparator, dialect)(
                             SqlAssessments.aggregate_value, value
-                        ),
+                        )
                     )
+                    continue
                 elif (
                     comparator in ("=", "!=")
                     and (number := SearchTraceUtils._parse_assessment_number(value)) is not None
@@ -4987,18 +5004,11 @@ def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scope
                     value_filter = SearchTraceUtils._get_sql_json_comparison_func(
                         comparator, dialect
                     )(SqlAssessments.value, value)
-                assessment_filters_with_value = [*assessment_filters, value_filter]
-                direct_matches = (
-                    session
-                    .query(SqlAssessments.trace_id.label("request_id"))
-                    .filter(*assessment_filters_with_value)
-                    .distinct()
+                span_filters.append(
+                    _get_assessment_match_subquery(
+                        session, scoped_trace_query, [*assessment_filters, value_filter]
+                    )
                 )
-                session_siblings = _get_session_scoped_trace_ids(
-                    scoped_trace_query, assessment_filters_with_value
-                )
-                feedback_subquery = direct_matches.union(session_siblings).subquery()
-                span_filters.append(feedback_subquery)
                 continue
             else:
                 raise MlflowException(
@@ -5015,6 +5025,21 @@ def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scope
             non_attribute_filters.append(
                 session.query(entity).filter(key_filter, val_filter).subquery()
             )
+
+    for (assessment_type, name), range_filters in assessment_range_filters.items():
+        span_filters.append(
+            _get_assessment_match_subquery(
+                session,
+                scoped_trace_query,
+                [
+                    SqlAssessments.assessment_type == assessment_type,
+                    SqlAssessments.name == name,
+                    SqlAssessments.valid == sqlalchemy.true(),
+                    SqlAssessments.is_numeric_value == sqlalchemy.true(),
+                    *range_filters,
+                ],
+            )
+        )
 
     if span_attribute_filters:
         span_scope_filters = [SqlSpan.experiment_id == SqlTraceInfo.experiment_id]

@@ -86,6 +86,7 @@ The `search_traces` API uses a SQL-like Domain Specific Language (DSL) for query
 - Tag and metadata values must be quoted as strings
 - Feedback and expectation values must be quoted for `=`, `!=`, and pattern matching, even when the stored value is a number: `feedback.rating = '5'`
 - Feedback and expectation values must be unquoted numbers for `>`, `<`, `>=`, and `<=`: `feedback.rating >= 4`. These operators only match numeric values
+- Range bounds on the same feedback or expectation name apply to a single value: `feedback.rating >= 2 AND feedback.rating <= 4` matches a trace only if one `rating` is between 2 and 4
 - Full text search must use `LIKE` with `%` wildcards
 
 **Pattern Matching Operators:**

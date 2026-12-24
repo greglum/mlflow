@@ -2217,6 +2217,50 @@ def test_search_traces_with_assessment_numeric_filters(store: SqlAlchemyStore):
         store.search_traces([exp_id], filter_string="feedback.quality = 3")
 
 
+@pytest.mark.parametrize(
+    ("filter_string", "expected_trace_ids"),
+    [
+        ("feedback.score >= 0.2 AND feedback.score <= 0.8", {"inside", "session-1", "session-2"}),
+        ("feedback.score >= 0.8 AND feedback.score <= 0.2", set()),
+        ("feedback.score > 0.05 AND feedback.score > 0.2 AND feedback.score < 0.3", set()),
+        ("feedback.score >= 0.9 AND expectation.score <= 0.1", {"split"}),
+        ("feedback.score >= 0.9 AND feedback.other <= 0.1", {"split"}),
+        ("feedback.label = 'a' AND feedback.label = 'b'", {"split"}),
+    ],
+)
+def test_search_traces_assessment_range_bounds_match_one_assessment(
+    store: SqlAlchemyStore, filter_string: str, expected_trace_ids: set[str]
+):
+    exp_id = store.create_experiment("test_assessment_range_search")
+    source = AssessmentSource(source_type="HUMAN", source_id="user@example.com")
+    session_metadata = {TraceMetadataKey.TRACE_SESSION: "session"}
+    for trace_id in ("inside", "split", "below", "overridden"):
+        _create_trace(store, trace_id, exp_id)
+    for trace_id in ("session-1", "session-2"):
+        _create_trace(store, trace_id, exp_id, trace_metadata=session_metadata)
+
+    def log_feedback(trace_id, value, name="score", **kwargs):
+        return store.create_assessment(
+            Feedback(trace_id=trace_id, name=name, value=value, source=source, **kwargs)
+        )
+
+    log_feedback("inside", 0.5)
+    log_feedback("split", 0.1)
+    log_feedback("split", 0.9)
+    log_feedback("split", 0.1, name="other")
+    log_feedback("split", "a", name="label")
+    log_feedback("split", "b", name="label")
+    store.create_assessment(Expectation(trace_id="split", name="score", value=0.1, source=source))
+    log_feedback("below", 0.1)
+    original = log_feedback("overridden", 0.5)
+    log_feedback("overridden", 0.1, overrides=original.assessment_id)
+    log_feedback("session-1", 0.5, metadata=session_metadata)
+
+    traces, _ = store.search_traces([exp_id], filter_string=filter_string)
+
+    assert {trace.request_id for trace in traces} == expected_trace_ids
+
+
 def test_search_traces_numeric_filters_exclude_nan_and_infinity(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_assessment_numeric_nan_inf")
     source = AssessmentSource(source_type="HUMAN", source_id="user@example.com")
