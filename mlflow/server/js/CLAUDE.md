@@ -19,10 +19,11 @@ Start the development server from the repository root, which gives hot reload:
 
 ```bash
 # Run from the repository root
-uv run dev/run_dev_server.py > /tmp/mlflow-dev-server.log 2>&1 &
+LOG=$(mktemp) && echo "Logs: $LOG"
+uv run dev/run_dev_server.py > "$LOG" 2>&1 &
 
 # Monitor the logs (server URLs are printed there)
-tail -f /tmp/mlflow-dev-server.log
+tail -f "$LOG"
 ```
 
 This provides fast edit-refresh for UI development - changes to React components will automatically reload in the browser.
@@ -279,7 +280,7 @@ To check if Playwright MCP is available:
 If Playwright MCP is not available and you need to test UI changes, you can install it:
 
 ```bash
-claude mcp add playwright npx '@playwright/mcp@latest'
+claude mcp add playwright -- npx --min-release-age=7 '@playwright/mcp@latest'
 ```
 
 **Note**: After installation, you must restart Claude Code for the integration to be available.
@@ -297,7 +298,7 @@ Example workflow:
 
 1. Make changes to React components
 2. Wait for hot reload (automatic)
-3. Use Playwright to navigate to `http://localhost:3000`
+3. Open the frontend URL printed in the server log with Playwright.
 4. Take screenshots or interact with the updated UI
 5. Verify the changes work as expected
 
