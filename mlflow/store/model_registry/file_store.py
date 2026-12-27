@@ -330,9 +330,15 @@ class FileStore(AbstractStore):
                 self._save_model_version_as_meta_file(
                     mv, meta_dir=new_model_version_dir, overwrite=False
                 )
-                if mv.tags is not None:
-                    for tag in mv.tags:
-                        self.set_model_version_tag(new_name, mv.version, tag)
+                tags = join(model_path, f"version-{mv.version}", self.TAGS_FOLDER_NAME)
+                if exists(tags):
+                    shutil.copytree(
+                        tags, join(new_model_version_dir, self.TAGS_FOLDER_NAME), symlinks=True
+                    )
+            for folder in (self.TAGS_FOLDER_NAME, self.REGISTERED_MODELS_ALIASES_FOLDER_NAME):
+                source = join(model_path, folder)
+                if exists(source):
+                    shutil.copytree(source, join(new_meta_dir, folder), symlinks=True)
             shutil.rmtree(model_path)
         else:
             raise MlflowException(
