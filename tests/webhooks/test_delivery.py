@@ -19,6 +19,7 @@ from mlflow.utils.workspace_context import WorkspaceContext
 from mlflow.webhooks.delivery import (
     _create_webhook_session,
     _send_webhook_request,
+    _send_webhook_with_error_handling,
     deliver_webhook,
 )
 from mlflow.webhooks.delivery import test_webhook as send_test_webhook
@@ -188,6 +189,15 @@ def test_test_webhook_rejects_private_ip():
 
     assert result.success is False
     assert "must not resolve to a non-public" in result.error_message
+
+
+def test_background_delivery_reports_rejection(webhook, webhook_event, webhook_payload, caplog):
+    with patch("mlflow.webhooks.delivery._send_webhook_request") as send:
+        send.return_value.status_code = 400
+        _send_webhook_with_error_handling(webhook, webhook_payload, webhook_event, Mock())
+    assert webhook.webhook_id in caplog.text
+    assert "400" in caplog.text
+    assert webhook.url not in caplog.text
 
 
 def test_send_webhook_request_includes_workspace_when_enabled(

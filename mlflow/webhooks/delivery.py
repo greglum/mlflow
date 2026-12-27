@@ -282,7 +282,14 @@ def _send_webhook_with_error_handling(
     session: requests.Session,
 ) -> None:
     try:
-        _send_webhook_request(webhook, payload, event, session)
+        response = _send_webhook_request(webhook, payload, event, session)
+        if response.status_code >= 400:
+            _logger.warning(
+                "Webhook %s returned HTTP %s for event %s",
+                webhook.webhook_id,
+                response.status_code,
+                event,
+            )
     except Exception as e:
         _logger.error(
             f"Failed to send webhook to {webhook.url} for event {event}: {e}",
