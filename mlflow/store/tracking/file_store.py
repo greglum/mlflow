@@ -708,6 +708,7 @@ class FileStore(AbstractStore):
                 f"Run '{run_id}' metadata is in invalid state.",
                 databricks_pb2.INVALID_STATE,
             )
+        self._get_experiment_path(run_info.experiment_id, ViewType.ACTIVE_ONLY, assert_exists=True)
         new_info = run_info._copy_with_overrides(lifecycle_stage=LifecycleStage.ACTIVE)
         self._overwrite_run_info(new_info, deleted_time=None)
 

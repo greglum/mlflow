@@ -1467,6 +1467,8 @@ class SqlAlchemyStore(
     def restore_run(self, run_id):
         with self.ManagedSessionMaker(read_only=False) as session:
             run = self._get_run(run_uuid=run_id, session=session)
+            experiment = self._get_experiment(session, run.experiment_id, ViewType.ALL)
+            self._check_experiment_is_active(experiment)
             run.lifecycle_stage = LifecycleStage.ACTIVE
             run.deleted_time = None
             session.add(run)

@@ -1123,6 +1123,10 @@ def test_run_lifecycle_operations_workspace_isolation(workspace_tracking_store):
         )
         assert updated.status == RunStatus.to_string(RunStatus.FINISHED)
 
+        workspace_tracking_store.delete_experiment(run_a.info.experiment_id)
+        with pytest.raises(MlflowException, match="must be in the 'active' state"):
+            workspace_tracking_store.restore_run(run_a.info.run_id)
+
 
 def test_search_and_history_calls_are_workspace_scoped(workspace_tracking_store):
     exp_a_id, run_a = _create_run(
