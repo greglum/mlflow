@@ -2557,6 +2557,13 @@ class SqlAlchemyStore(
                 stmt = stmt.limit(max_results + 1)
             queried_runs = session.execute(stmt).scalars(SqlRun).all()
 
+            if not queried_runs:
+                return [], None
+
+            next_page_token = compute_next_token(len(queried_runs))
+            if next_page_token:
+                queried_runs.pop()
+
             runs = [run.to_mlflow_entity() for run in queried_runs]
             run_ids = [run.info.run_id for run in runs]
 
@@ -2573,12 +2580,6 @@ class SqlAlchemyStore(
                         RunOutputs(model_outputs_map[run.info.run_id]),
                     )
                 )
-
-            next_page_token = compute_next_token(len(runs_with_inputs_outputs))
-
-            # Trim results if we fetched an extra row to check for more pages
-            if next_page_token and max_results is not None:
-                runs_with_inputs_outputs = runs_with_inputs_outputs[:max_results]
 
         return runs_with_inputs_outputs, next_page_token
 
