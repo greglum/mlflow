@@ -3998,18 +3998,22 @@ class SqlAlchemyStore(
 
         # Resolve gateway endpoint IDs to names after the session closes; each lookup checks
         # out its own connection.
+        endpoint_names = {}
         for online_scorer in online_scorers:
             online_scorer.serialized_scorer = self._resolve_endpoint_in_serialized_scorer(
-                online_scorer.serialized_scorer
+                online_scorer.serialized_scorer, endpoint_names
             )
         return online_scorers
 
-    def _resolve_endpoint_in_serialized_scorer(self, serialized_scorer: str) -> str:
+    def _resolve_endpoint_in_serialized_scorer(
+        self, serialized_scorer: str, endpoint_names: dict[str, str]
+    ) -> str:
         """
         Resolve gateway endpoint ID to name in a serialized scorer string.
 
         Args:
             serialized_scorer: Serialized scorer JSON string.
+            endpoint_names: Endpoint names resolved during this call to get_active_online_scorers.
 
         Returns:
             Serialized scorer JSON string with resolved endpoint name.
@@ -4020,8 +4024,9 @@ class SqlAlchemyStore(
         if is_gateway_model(model):
             endpoint_id = extract_endpoint_ref(model)
             try:
-                endpoint = self.get_gateway_endpoint(endpoint_id)
-                new_model = build_gateway_model(endpoint.name)
+                if endpoint_id not in endpoint_names:
+                    endpoint_names[endpoint_id] = self.get_gateway_endpoint(endpoint_id).name
+                new_model = build_gateway_model(endpoint_names[endpoint_id])
                 serialized_data = update_model_in_serialized_scorer(serialized_data, new_model)
             except MlflowException as e:
                 if e.error_code != ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
@@ -6126,7 +6131,7 @@ class SqlAlchemyStore(
             List of serialized scorer JSON strings with resolved endpoint names.
         """
         resolved = []
-        id_to_name: dict[str, str] = {}
+        id_to_name: dict[str, str] | None = None
 
         for serialized in serialized_scorers:
             serialized_data = json.loads(serialized)
@@ -6134,7 +6139,7 @@ class SqlAlchemyStore(
 
             if is_gateway_model(model):
                 # Lazy load endpoints on first gateway model encountered
-                if not id_to_name:
+                if id_to_name is None:
                     all_endpoints = self.list_gateway_endpoints()
                     id_to_name = {ep.endpoint_id: ep.name for ep in all_endpoints}
 
