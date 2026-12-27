@@ -10926,6 +10926,21 @@ def test_archive_traces_upload_race_cleans_payload_and_retries_safely(store: Sql
         ).download_archived_trace_data()
         assert len(archived_trace_data.spans) == 2
 
+        # A lost commit acknowledgement can trigger cleanup before replicas see the archive.
+        primary = store.ManagedSessionMaker
+        replica = SqlAlchemyStore(f"sqlite:///{tmp.path('replica.db')}", tmp.path("replica"))
+
+        def session_maker(read_only=True):
+            return replica.ManagedSessionMaker() if read_only else primary(read_only=False)
+
+        with mock.patch.object(store, "ManagedSessionMaker", session_maker):
+            store.trace_store._delete_unreferenced_archived_trace_payload(
+                trace_id=trace_id,
+                artifact_uri=uploaded_uris[0],
+                artifact_repo=get_artifact_repository(uploaded_uris[0]),
+            )
+        assert staged_payload_path.exists()
+
 
 def test_trace_query_for_update_uses_backend_specific_lock_clause(store: SqlAlchemyStore):
     """

@@ -4048,7 +4048,8 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
         artifact_uri: str,
         artifact_repo,
     ) -> None:
-        with self._tracking_store.ManagedSessionMaker() as session:
+        # A replica may not yet see a successful finalize after a lost commit acknowledgement.
+        with self._tracking_store.ManagedSessionMaker(read_only=False) as session:
             sql_trace_info = (
                 self
                 ._trace_query(session)
