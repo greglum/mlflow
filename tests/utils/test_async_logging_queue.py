@@ -549,6 +549,22 @@ def _log_tag(async_logging_queue, value, run_id="run"):
     )
 
 
+def test_merged_batch_failure_reaches_every_operation(monkeypatch):
+    monkeypatch.setenv("MLFLOW_ASYNC_LOGGING_BUFFERING_SECONDS", "60")
+    logger = MagicMock(side_effect=RuntimeError("batch rejected"))
+    queue = AsyncLoggingQueue(logger)
+    queue.activate()
+    try:
+        operations = [_log_tag(queue, str(i)) for i in range(3)]
+    finally:
+        queue.shut_down_async_logging()
+
+    logger.assert_called_once()
+    for operation in operations:
+        with pytest.raises(MlflowException, match="batch rejected"):
+            operation.wait()
+
+
 def test_tag_batch_fails_when_submit_raises():
     async_logging_queue = AsyncLoggingQueue(lambda run_id, metrics, params, tags: None)
     async_logging_queue.activate()

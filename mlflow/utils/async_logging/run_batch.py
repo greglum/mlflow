@@ -54,4 +54,5 @@ class RunBatch:
             self.completion_event.set()
 
         for child_batch in self.child_batches:
+            child_batch.exception = self.exception
             child_batch.complete()
