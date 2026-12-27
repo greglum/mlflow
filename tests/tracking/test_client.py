@@ -2285,6 +2285,14 @@ def test_get_model_version_by_alias(mock_registry_store):
     )
 
 
+def test_rename_run_does_not_write_back_status_or_end_time(mock_store):
+    mock_store.get_run.return_value.info.status = "RUNNING"
+    MlflowClient().update_run(run_id="run_id", name="new name")
+    mock_store.update_run_info.assert_called_once_with(
+        run_id="run_id", run_status=None, end_time=None, run_name="new name"
+    )
+
+
 def test_update_run(mock_store):
     MlflowClient().update_run(run_id="run_id", status="FINISHED", name="my name")
     mock_store.update_run_info.assert_called_once_with(

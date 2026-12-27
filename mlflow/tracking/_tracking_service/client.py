@@ -502,12 +502,11 @@ class TrackingServiceClient:
         if status is None and name is None:
             return
 
-        run = self.get_run(run_id)
-        status = status or run.info.status
+        _validate_run_id(run_id)
         self.store.update_run_info(
             run_id=run_id,
-            run_status=RunStatus.from_string(status),
-            end_time=run.info.end_time,
+            run_status=RunStatus.from_string(status) if status else None,
+            end_time=None,
             run_name=name,
         )
 
