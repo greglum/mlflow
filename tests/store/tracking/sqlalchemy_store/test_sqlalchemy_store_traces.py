@@ -2220,7 +2220,10 @@ def test_search_traces_with_assessment_numeric_filters(store: SqlAlchemyStore):
 @pytest.mark.parametrize(
     ("filter_string", "expected_trace_ids"),
     [
-        ("feedback.score >= 0.2 AND feedback.score <= 0.8", {"inside", "session-1", "session-2"}),
+        (
+            "feedback.score >= 0.2 AND feedback.score <= 0.8",
+            {"inside", "inside-then-outside", "session-1", "session-2"},
+        ),
         ("feedback.score >= 0.8 AND feedback.score <= 0.2", set()),
         ("feedback.score > 0.05 AND feedback.score > 0.2 AND feedback.score < 0.3", set()),
         ("feedback.score >= 0.9 AND expectation.score <= 0.1", {"split"}),
@@ -2234,7 +2237,7 @@ def test_search_traces_assessment_range_bounds_match_one_assessment(
     exp_id = store.create_experiment("test_assessment_range_search")
     source = AssessmentSource(source_type="HUMAN", source_id="user@example.com")
     session_metadata = {TraceMetadataKey.TRACE_SESSION: "session"}
-    for trace_id in ("inside", "split", "below", "overridden"):
+    for trace_id in ("inside", "inside-then-outside", "split", "below", "overridden"):
         _create_trace(store, trace_id, exp_id)
     for trace_id in ("session-1", "session-2"):
         _create_trace(store, trace_id, exp_id, trace_metadata=session_metadata)
@@ -2245,6 +2248,8 @@ def test_search_traces_assessment_range_bounds_match_one_assessment(
         )
 
     log_feedback("inside", 0.5)
+    log_feedback("inside-then-outside", 0.5, create_time_ms=1000)
+    log_feedback("inside-then-outside", 0.9, create_time_ms=2000)
     log_feedback("split", 0.1)
     log_feedback("split", 0.9)
     log_feedback("split", 0.1, name="other")
